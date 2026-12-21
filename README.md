@@ -9,9 +9,15 @@
 ## Try it in a minute
 
 1. Unzip the release, move KeyFork.app to Applications and open it. Requires macOS 14+. The binary is ad-hoc signed and **not notarized**. Gatekeeper may block the download. Review the source and build locally if you prefer. See [Apple’s guidance](https://support.apple.com/102445).
-2. Click **Preview picker** in Quick tools. Press **1** for Calculator, **2** for TextEdit or **3** for Preview. The example starts disabled.
-3. Click the shortcut to record your own, or keep **⌃⌥⇧⌘J**. Turn on **Enable group**. Changing the binding turns it off until you enable it again.
-4. Use the shortcut anywhere. Choose with 1–9, a click, or ↑/↓ and Return. Escape cancels. Close the settings window to keep KeyFork in the menu bar. Pause or quit there to release shortcuts.
+2. Turn on **Auto-detect**. No groups are required. KeyFork checks readable shortcut preferences of running desktop apps and refreshes after launches, exits and wake. Use Refresh after editing another app’s shortcuts.
+3. Press a matched shortcut, then **1–9** to activate an app. Arrow keys and Return, a click, or Esc also work. Closing settings leaves the menu bar control available.
+4. **⌥ Space** can also show installed AI assistants. These are labeled suggestions, not detected registrations. Turn this off for exact matches only.
+5. Optional menu matching requires Accessibility. KeyFork checks first-level menu shortcuts with multiple modifiers including Control or Option, plus Option-Space. A matching menu in two apps does not imply a global conflict. Enabling menu matching can override those combinations across apps. Automatic picks only activate an app.
+6. Custom groups always take precedence, including when switched off. Use the recorder or **Choose manually** if another app intercepts a key. Pause all shortcuts from the menu bar to release them.
+
+## Discovery scope
+
+Only a subset of preferences is readable. KeyFork recognizes keyboard shortcut JSON or dictionaries with carbonKeyCode/carbonModifiers or keyCode/modifierFlags in supported fields. Matches require two different apps. It registers only candidate combinations, rather than monitoring all typing. Apps with private bindings, background-only helpers and nonstandard menus may be missed. Menu suggestions are not persisted.
 
 ## How conflicts work
 
@@ -23,7 +29,7 @@ To share a key, add the apps to one group. Launching an app activates it. This d
 
 ## Privacy
 
-No network service, analytics, or global keystroke recorder. KeyFork stores group names, app identifiers, selected menu paths and shortcuts in local preferences. Only the recorder and picker handle key presses in KeyFork windows. Global hotkeys use system registration. Launching apps needs no Accessibility or Input Monitoring permission.
+No network service, analytics, or global keystroke recorder. KeyFork stores group names, app identifiers, selected menu paths and shortcuts in local preferences. The recorder can temporarily register Option-Space while waiting for input. Global hotkeys use system registration. Launching apps needs no Accessibility or Input Monitoring permission.
 
 ## Build & test
 

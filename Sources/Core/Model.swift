@@ -7,6 +7,7 @@ public struct Chord: Codable, Hashable {
     self.code = code
     self.mods = mods
   }
+  public static let optionSpace = Chord(49, 2048)
   public static let names: [UInt32: String] = [
     0: "A", 1: "S", 2: "D", 3: "F", 4: "H", 5: "G", 6: "Z", 7: "X", 8: "C", 9: "V", 11: "B",
     12: "Q", 13: "W", 14: "E", 15: "R", 16: "Y", 17: "T",

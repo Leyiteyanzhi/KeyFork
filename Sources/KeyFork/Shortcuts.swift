@@ -33,6 +33,8 @@ final class HotKeys {
   private var refs: [EventHotKeyRef] = []
   private var routes: [UInt32: UUID] = [:]
   private var serial: UInt32 = 0
+  private var captureID: UInt32?
+  var receivedSpace: (() -> Void)?
   var invoke: ((UUID) -> Void)?
   init() {
     var spec = EventTypeSpec(
@@ -47,11 +49,32 @@ final class HotKeys {
             MemoryLayout<EventHotKeyID>.size, nil, &key) == 0, key.signature == 0x4b46_4f52
         else { return OSStatus(eventNotHandledErr) }
         let owner = Unmanaged<HotKeys>.fromOpaque(context).takeUnretainedValue()
+        if key.id == owner.captureID {
+          owner.receivedSpace?()
+          return noErr
+        }
         if let id = owner.routes[key.id] { owner.invoke?(id) }
         return noErr
       }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &handler)
   }
+  // Registered hotkeys can bypass local NSEvent monitors. Hold only this
+  // combination while recording, and drop late callbacks by their serial ID.
+  func captureSpace() -> Bool {
+    let c = Chord.optionSpace
+    guard handler != nil, !c.reserved else { return false }
+    serial &+= 1
+    var ref: EventHotKeyRef?
+    guard
+      RegisterEventHotKey(
+        c.code, c.mods, EventHotKeyID(signature: 0x4b46_4f52, id: serial),
+        GetApplicationEventTarget(), UInt32(kEventHotKeyExclusive), &ref) == noErr, let ref
+    else { return false }
+    refs.append(ref)
+    captureID = serial
+    return true
+  }
   func clear() {
+    captureID = nil
     for ref in refs { UnregisterEventHotKey(ref) }
     refs = []
     routes = [:]
@@ -103,7 +126,23 @@ func alert(_ message: String) {
 
 final class Store: ObservableObject {
   @Published var groups: [Group]
-  @Published var selected: UUID?
+  @Published var selected: UUID? = Store.home
+  @Published var automatic = UserDefaults.standard.bool(forKey: "automatic") {
+    didSet { UserDefaults.standard.set(automatic, forKey: "automatic") }
+  }
+  @Published var includeSuggestions = !UserDefaults.standard.bool(forKey: "hideSuggestions") {
+    didSet { UserDefaults.standard.set(!includeSuggestions, forKey: "hideSuggestions") }
+  }
+  @Published var includeMenus = UserDefaults.standard.bool(forKey: "includeMenus") {
+    didSet { UserDefaults.standard.set(includeMenus, forKey: "includeMenus") }
+  }
+  @Published var trusted = false
+  @Published var scanning = false
+  @Published var detected: [Detected] = []
+  var observers: [NSObjectProtocol] = []
+  var generation = 0
+  var pending: Timer?
+  let scanQueue = DispatchQueue(label: "KeyFork.discovery", qos: .utility)
   @Published var errors: [UUID: String] = [:]
   @Published var paused = UserDefaults.standard.bool(forKey: "paused")
   @Published var confirm = false
@@ -113,21 +152,21 @@ final class Store: ObservableObject {
   let picker = PickerController()
   var local: Any?
   init() {
-    let sample = Group(
-      tr("随手工具", "Quick tools"), chord: Chord(38, 0x1b00),
-      items: [
-        Target("com.apple.calculator", tr("计算器", "Calculator")),
-        Target("com.apple.TextEdit", tr("文本编辑", "TextEdit")),
-        Target("com.apple.Preview", tr("预览", "Preview")),
-      ])
     let loaded = UserDefaults.standard.data(forKey: "groups").flatMap {
       try? JSONDecoder().decode([Group].self, from: $0)
     }
-    groups = loaded ?? [sample]
-    selected = groups.first?.id
+    groups = loaded ?? []
+    hot.receivedSpace = { [weak self] in
+      guard let self, self.recording else { return }
+      self.saveChord(.optionSpace)
+    }
     hot.invoke = { [weak self] id in
-      guard let self, let g = self.groups.first(where: { $0.id == id }) else { return }
-      self.picker.show(g)
+      guard let self else { return }
+      if let g = self.groups.first(where: { $0.id == id }) {
+        self.picker.show(g)
+      } else if let d = self.detected.first(where: { $0.group.id == id }) {
+        self.showDetected(d)
+      }
     }
     local = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
       guard let self, self.recording else { return e }
@@ -135,26 +174,77 @@ final class Store: ObservableObject {
         self.stopRecording()
         return nil
       }
-      let chord = Chord(event: e)
-      guard chord.supported, !chord.reserved else {
-        self.hint = tr("请使用其他组合，至少包含 ⌃、⌥ 或 ⌘。", "Try another combination with ⌃, ⌥ or ⌘.")
-        return nil
-      }
-      if let duplicate = self.groups.first(where: { $0.chord == chord && $0.id != self.selected }) {
-        self.hint =
-          tr("已绑定到「", "Already used by “") + duplicate.name
-          + tr("」，请将应用添加到该组。", "”. Add apps there.")
-        return nil
-      }
-      self.recording = false
-      self.hint = ""
-      self.edit {
-        $0.chord = chord
-        $0.enabled = false
-      }
+      if !e.isARepeat { self.saveChord(Chord(event: e)) }
       return nil
     }
     sync()
+  }
+  func saveChord(_ chord: Chord) {
+    guard chord.supported else {
+      hint = tr("请同时按下 ⌃、⌥ 或 ⌘ 和一个字母、数字或空格。", "Use ⌃, ⌥ or ⌘ plus a letter, number or Space.")
+      return
+    }
+    guard !chord.reserved else {
+      hint = tr("此组合已由系统保留，请换一个快捷键。", "System shortcut reserved. Choose another.")
+      return
+    }
+    if let duplicate = groups.first(where: { $0.chord == chord && $0.id != selected }) {
+      hint =
+        tr("已绑定到「", "Already used by “") + duplicate.name + tr("」，请将应用添加到该组。", "”. Add apps there.")
+      return
+    }
+    recording = false
+    hint = ""
+    edit {
+      if $0.chord != chord { $0.enabled = false }
+      $0.chord = chord
+    }
+  }
+  func beginRecording() {
+    hint = ""
+    recording = true
+    sync()
+  }
+  func interrupted() {
+    stopRecording()
+    hint = tr(
+      "录制已中断。如果其他应用先响应，请点「手动选择」。",
+      "Recording interrupted. Use Choose manually if another app intercepts the keys.")
+  }
+  func chooseChord() {
+    let saved = current?.chord ?? .optionSpace
+    stopRecording()
+    let panel = NSAlert()
+    panel.messageText = tr("手动选择快捷键", "Choose a shortcut")
+    panel.informativeText = tr(
+      "选中修饰键和主键，无需按下快捷键。", "Select modifiers and a key without pressing the shortcut.")
+    let stack = NSStackView()
+    stack.orientation = .horizontal
+    stack.spacing = 8
+    let modifiers: [(String, UInt32)] = [("⌃", 4096), ("⌥", 2048), ("⇧", 512), ("⌘", 256)]
+    let buttons = modifiers.map { symbol, flag in
+      let b = NSButton(title: symbol, target: nil, action: nil)
+      b.setButtonType(.pushOnPushOff)
+      b.bezelStyle = .rounded
+      b.state = saved.mods & flag != 0 ? .on : .off
+      b.font = .systemFont(ofSize: 17)
+      b.widthAnchor.constraint(equalToConstant: 45).isActive = true
+      stack.addArrangedSubview(b)
+      return b
+    }
+    let list = NSPopUpButton()
+    let codes = Chord.names.keys.sorted { Chord.names[$0]! < Chord.names[$1]! }
+    list.addItems(withTitles: codes.map { Chord.names[$0]! })
+    if let i = codes.firstIndex(of: saved.code) { list.selectItem(at: i) }
+    stack.addArrangedSubview(list)
+    stack.frame = NSRect(x: 0, y: 0, width: 326, height: 36)
+    panel.accessoryView = stack
+    panel.addButton(withTitle: tr("保存", "Save"))
+    panel.addButton(withTitle: tr("取消", "Cancel"))
+    guard panel.runModal() == .alertFirstButtonReturn, list.indexOfSelectedItem >= 0 else { return }
+    var mods: UInt32 = 0
+    for i in buttons.indices where buttons[i].state == .on { mods |= modifiers[i].1 }
+    saveChord(Chord(codes[list.indexOfSelectedItem], mods))
   }
   var current: Group? { groups.first { $0.id == selected } }
   func sync() {
@@ -162,7 +252,18 @@ final class Store: ObservableObject {
     errors = [:]
     defer { UserDefaults.standard.set(try? JSONEncoder().encode(groups), forKey: "groups") }
     UserDefaults.standard.set(paused, forKey: "paused")
-    guard !paused && !recording else { return }
+    if recording {
+      if !hot.captureSpace() {
+        hint = tr("⌥ Space 无法临时注册，可点「手动选择」设置。", "Could not capture ⌥ Space. Choose it manually.")
+      }
+      return
+    }
+    guard !paused else { return }
+    if automatic {
+      for d in detected where !groups.contains(where: { $0.chord == d.group.chord }) {
+        if let msg = hot.bind(d.group) { errors[d.group.id] = msg }
+      }
+    }
     for i in groups.indices where groups[i].enabled {
       if let msg = hot.bind(groups[i]) {
         errors[groups[i].id] = msg
@@ -183,7 +284,7 @@ final class Store: ObservableObject {
   }
   func create() {
     stopRecording()
-    let g = Group(tr("新建分组", "New group"))
+    let g = Group(tr("自定义", "Custom") + " \(groups.count+1)")
     groups.append(g)
     selected = g.id
     sync()

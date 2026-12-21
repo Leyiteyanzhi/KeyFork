@@ -6,6 +6,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
   var window: NSWindow!
   var status: NSStatusItem!
   func applicationDidFinishLaunching(_ notification: Notification) {
+    store.startDiscovery()
     let main = NSMenu()
     let appMenu = NSMenu()
     let edit = NSMenu(title: "Edit")
@@ -47,7 +48,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
     if !ProcessInfo.processInfo.arguments.contains("--background") { show() }
   }
   func windowDidResignKey(_ notification: Notification) {
-    if store.recording { store.stopRecording() }
+    if store.recording { store.interrupted() }
   }
   func windowWillClose(_ notification: Notification) { NSApp.setActivationPolicy(.accessory) }
   func menuNeedsUpdate(_ menu: NSMenu) {
@@ -58,6 +59,7 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
       return i
     }
     _ = entry(tr("打开 KeyFork", "Open KeyFork"), #selector(show))
+    entry(tr("自动识别", "Auto-detect"), #selector(automatic)).state = store.automatic ? .on : .off
     _ = entry(
       store.paused ? tr("恢复所有快捷键", "Resume shortcuts") : tr("暂停所有快捷键", "Pause shortcuts"),
       #selector(pause))
@@ -74,9 +76,14 @@ final class Delegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuD
     NSApp.activate(ignoringOtherApps: true)
     window.makeKeyAndOrderFront(nil)
   }
+  @objc func automatic() { store.toggleAuto() }
+  func applicationDidBecomeActive(_ notification: Notification) {
+    if store.trusted != AXIsProcessTrusted() || (store.automatic && !store.scanning) {
+      store.scheduleRefresh()
+    }
+  }
   @objc func pause() {
-    store.paused.toggle()
-    store.sync()
+    store.togglePause()
   }
   @objc func launch(_ item: NSMenuItem) {
     if let g = store.groups.first(where: { $0.id == item.representedObject as? UUID }) {

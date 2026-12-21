@@ -10,7 +10,7 @@ final class PickerController: NSObject, ObservableObject, NSWindowDelegate {
   var panel: ChooserPanel?
   var monitor: Any?
   var group: Core.Group?
-  func show(_ g: Core.Group) {
+  func show(_ g: Core.Group, sources: [String: String] = [:]) {
     guard !g.items.isEmpty else { return }
     if panel != nil { close() }
     group = g
@@ -37,7 +37,8 @@ final class PickerController: NSObject, ObservableObject, NSWindowDelegate {
     p.isReleasedWhenClosed = false
     p.delegate = self
     p.contentView = NSHostingView(
-      rootView: ChoiceView(owner: self, group: g).frame(width: frame.width, height: frame.height))
+      rootView: ChoiceView(owner: self, group: g, sources: sources).frame(
+        width: frame.width, height: frame.height))
     panel = p
     monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
       guard let self, self.panel?.isKeyWindow == true else { return e }
@@ -95,6 +96,7 @@ struct AppIcon: View {
 struct ChoiceView: View {
   @ObservedObject var owner: PickerController
   let group: Core.Group
+  let sources: [String: String]
   @Environment(\.accessibilityReduceTransparency) var reduce
   @ViewBuilder var surface: some View {
     if #available(macOS 26, *), !reduce {
@@ -124,7 +126,11 @@ struct ChoiceView: View {
                   AppIcon(item: t).frame(width: 38, height: 38)
                   VStack(alignment: .leading, spacing: 2) {
                     Text(t.title).font(.system(size: 16, weight: .medium)).lineLimit(1)
-                    if !t.menu.isEmpty { Text(t.name).font(.caption).opacity(0.83) }
+                    if let source = sources[t.bundle] {
+                      Text(source).font(.caption).opacity(0.85)
+                    } else if !t.menu.isEmpty {
+                      Text(t.name).font(.caption).opacity(0.83)
+                    }
                   }
                   Spacer()
                   Text(String(i + 1)).font(.system(size: 14, weight: .semibold, design: .rounded))

@@ -7,7 +7,9 @@ struct SettingsView: View {
     NavigationSplitView {
       VStack(spacing: 0) {
         List(selection: $store.selected) {
-          Section(tr("快捷键组", "Shortcut groups")) {
+          Label(tr("自动识别", "Auto-detect"), systemImage: "sparkle.magnifyingglass").font(.headline)
+            .padding(.vertical, 8).tag(Store.home)
+          Section(tr("自定义快捷键", "Custom shortcuts")) {
             ForEach(store.groups) { g in
               HStack(spacing: 10) {
                 Image(
@@ -15,7 +17,11 @@ struct SettingsView: View {
                     ? "exclamationmark.triangle" : "square.stack.3d.up"
                 ).font(.title3)
                 VStack(alignment: .leading, spacing: 3) {
-                  Text(g.name.isEmpty ? tr("未命名", "Untitled") : g.name).fontWeight(.medium)
+                  Text(
+                    g.name.isEmpty || g.name == "新建分组" || g.name == "New group"
+                      ? (g.items.prefix(2).map { $0.name }.joined(separator: " · ").nilIfEmpty
+                        ?? tr("未命名", "Untitled")) : g.name
+                  ).fontWeight(.medium)
                     .lineLimit(1)
                   Text(g.chord?.title ?? tr("待设置", "Not set")).font(.caption).foregroundStyle(
                     .secondary)
@@ -33,7 +39,7 @@ struct SettingsView: View {
           Button {
             store.create()
           } label: {
-            Label(tr("新建分组", "New group"), systemImage: "plus")
+            Label(tr("自定义快捷键", "Custom shortcut"), systemImage: "plus")
           }
           Spacer()
           Button {
@@ -45,7 +51,9 @@ struct SettingsView: View {
       }
       .navigationSplitViewColumnWidth(min: 180, ideal: 210, max: 285)
     } detail: {
-      if let g = store.current {
+      if store.selected == Store.home {
+        DiscoveryView(store: store)
+      } else if let g = store.current {
         GroupEditor(store: store, g: g).id(g.id)
       } else {
         ContentUnavailableView {
@@ -53,7 +61,7 @@ struct SettingsView: View {
         } description: {
           Text(tr("用一个快捷键打开多个应用。", "One shortcut for your favorite apps."))
         } actions: {
-          Button(tr("新建分组", "New group")) { store.create() }
+          Button(tr("自定义快捷键", "Custom shortcut")) { store.create() }
         }
       }
     }
@@ -62,7 +70,7 @@ struct SettingsView: View {
     .alert(tr("删除这个分组？", "Delete this group?"), isPresented: $store.confirm) {
       Button(tr("删除", "Delete"), role: .destructive) {
         store.groups.removeAll { $0.id == store.selected }
-        store.selected = store.groups.first?.id
+        store.selected = Store.home
         store.sync()
       }
       Button(tr("取消", "Cancel"), role: .cancel) {}
@@ -103,8 +111,7 @@ struct GroupEditor: View {
               if store.recording {
                 store.stopRecording()
               } else {
-                store.recording = true
-                store.sync()
+                store.beginRecording()
               }
             } label: {
               Text(
@@ -112,6 +119,14 @@ struct GroupEditor: View {
                   ? tr("按下组合键…", "Press keys…") : g.chord?.title ?? tr("录制快捷键", "Record shortcut")
               ).font(.system(size: 15, weight: .medium)).frame(minWidth: 100)
             }.controlSize(.large)
+            Button(tr("手动选择", "Choose manually")) { store.chooseChord() }
+          }
+          if store.recording {
+            HStack {
+              Button(tr("使用 ⌥ Space", "Use ⌥ Space")) { store.saveChord(.optionSpace) }
+              Spacer()
+              Button(tr("取消录制", "Cancel recording")) { store.stopRecording() }
+            }
           }
           Divider()
           HStack {
@@ -146,7 +161,7 @@ struct GroupEditor: View {
         }
         VStack(spacing: 0) {
           if g.items.isEmpty {
-            Text(tr("添加应用后即可预览选择浮窗。", "Add an app to preview the picker.")).foregroundStyle(
+            Text(tr("请先添加应用，再启用此分组。", "Add an app before enabling this group.")).foregroundStyle(
               .secondary
             ).frame(maxWidth: .infinity).padding(30)
           }
@@ -204,3 +219,5 @@ struct GroupEditor: View {
     }
   }
 }
+
+extension String { fileprivate var nilIfEmpty: String? { isEmpty ? nil : self } }
